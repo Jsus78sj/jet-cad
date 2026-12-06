@@ -1,0 +1,88 @@
+name: Build Jet-CAD APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'التطبيق المراد بناؤه'
+        required: true
+        default: 'architecture_demo'
+        type: choice
+        options:
+          - architecture_demo
+          - restaurant_demo
+      create_release:
+        description: 'إنشاء Release برابط تحميل APK مباشر'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Resolve Dart workspace dependencies
+        run: flutter pub get
+
+      - name: Ensure Android project files exist
+        working-directory: apps/${{ inputs.app }}
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android --no-pub --org com.jetcad .
+            git checkout -- pubspec.yaml lib/ test/ 2>/dev/null || true
+          fi
+
+      - name: Refresh workspace packages
+        run: flutter pub get
+
+      - name: Build Release APK
+        working-directory: apps/${{ inputs.app }}
+        run: flutter build apk --release
+
+      - name: Prepare and verify APK signature
+        run: |
+          APK_PATH="apps/${{ inputs.app }}/build/app/outputs/flutter-apk/app-release.apk"
+          OUT_APK="jet-cad-${{ inputs.app }}-release.apk"
+          cp "$APK_PATH" "$OUT_APK"
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ] && ! "$APKSIGNER" verify "$OUT_APK" >/dev/null 2>&1; then
+            keytool -genkeypair -v -keystore temp.jks -storepass android -keypass android \
+              -alias jetcad -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=JetCAD,OU=Dev,O=JetCAD,L=NA,S=NA,C=US"
+            "$APKSIGNER" sign --ks temp.jks --ks-pass pass:android --key-pass pass:android "$OUT_APK"
+          fi
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jet-cad-${{ inputs.app }}-apk
+          path: jet-cad-${{ inputs.app }}-release.apk
+          retention-days: 14
+
+      - name: Publish Direct APK Release
+        if: ${{ inputs.create_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ inputs.app }}-b${{ github.run_number }}
+          name: Jet-CAD (${{ inputs.app }}) Build #${{ github.run_number }}
+          files: jet-cad-${{ inputs.app }}-release.apk
