@@ -54,6 +54,15 @@ jobs:
       - name: Refresh workspace packages
         run: flutter pub get
 
+      - name: Disable release lint (AGP lint crashes on file_selector_android)
+        working-directory: apps/${{ inputs.app }}/android
+        run: |
+          if [ -f app/build.gradle.kts ]; then
+            printf '\nandroid { lint { checkReleaseBuilds = false; abortOnError = false } }\n' >> app/build.gradle.kts
+          elif [ -f app/build.gradle ]; then
+            printf '\nandroid { lint { checkReleaseBuilds = false; abortOnError = false } }\n' >> app/build.gradle
+          fi
+
       - name: Build Release APK
         working-directory: apps/${{ inputs.app }}
         run: flutter build apk --release
